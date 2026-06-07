@@ -15,6 +15,8 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/TextPlugin.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/CustomEase.min.js"></script>
 
+  <script src="https://www.youtube.com/iframe_api"></script>
+
   <script>
     tailwind.config = {
       theme: {
@@ -101,6 +103,8 @@
   <div class="paper-grain"></div>
 
   <canvas id="ambient-canvas" class="fixed inset-0 pointer-events-none z-0 opacity-40"></canvas>
+
+  <div id="yt-player" class="absolute pointer-events-none opacity-0 w-1 h-1"></div>
 
   <div id="envelope-wrapper" class="relative z-10 select-none cursor-pointer flex flex-col items-center p-2 w-full max-w-[420px] sm:max-w-[450px] opacity-0 pointer-events-none will-change-transform" style="transform: translateY(60px);">
     <div id="envelope-body-wrapper" class="relative w-full aspect-[3/2] transition-transform duration-700 ease-out hover:scale-[1.02]">
@@ -227,7 +231,7 @@
                 <div class="h-[1px] sm:h-[2px] bg-zinc-800 rounded"></div>
                 <div class="flex justify-between text-[5px] sm:text-[7px] font-mono text-zinc-600 px-1">
                   <span>SIDE A</span>
-                  <span>NR</span>
+                  <span>REMO score</span>
                 </div>
                 <div class="h-[1px] sm:h-[2px] bg-zinc-800 rounded"></div>
               </div>
@@ -460,7 +464,6 @@
       loadTl.to({}, { duration: 1.5 });
 
       loadTl.add(() => {
-        loadAudioEngine.init(); // Warm up loop buffer arrays early
         triggerLoaderExplosion();
       });
 
@@ -494,42 +497,38 @@
       );
     });
 
-    /* --- High-Performance Native Audio Streaming Subsystem --- */
-    const loadAudioEngine = {
-      instance: null,
-      isTuned: false,
-      init: function() {
-        if (this.instance) return;
-        this.instance = new Audio();
-        // Custom background streaming asset route setup safely bypassing cross-origin restrictions
-        this.instance.src = "https://archive.org/download/classic-audio-tracks-v3/lofi-ambient-loop.mp3";
-        this.instance.loop = true;
-        this.instance.crossOrigin = "anonymous";
-        this.instance.load();
-        
-        this.instance.addEventListener('play', () => setPlaybackUI(true));
-        this.instance.addEventListener('pause', () => setPlaybackUI(false));
-        this.instance.addEventListener('ended', () => {
-          setPlaybackUI(false);
-          document.getElementById('cassette-status').innerText = "[ FINISHED ]";
-        });
-      },
-      play: function() {
-        this.init();
-        this.instance.play().catch(e => console.log("Streaming buffer initialization awaiting safe unlock gesture:", e));
-      },
-      pause: function() {
-        if(this.instance) this.instance.pause();
-      },
-      stop: function() {
-        if(this.instance) {
-          this.instance.pause();
-          this.instance.currentTime = 0;
-        }
-      }
-    };
-
+    /* --- YouTube Global Player API Implementation Pipeline --- */
+    let ytPlayer;
+    let isTuned = false;
     let spinTween = null;
+
+    function onYouTubeIframeAPIReady() {
+      ytPlayer = new YT.Player('yt-player', {
+        height: '1',
+        width: '1',
+        videoId: 'u-Mu8JVuFd0', // Integrated the requested background track
+        playerVars: {
+          'autoplay': 0,
+          'controls': 0,
+          'disablekb': 1,
+          'rel': 0
+        },
+        events: {
+          'onStateChange': onPlayerStateChange
+        }
+      });
+    }
+
+    function onPlayerStateChange(event) {
+      if (event.data == YT.PlayerState.PLAYING) {
+        setPlaybackUI(true);
+      } else if (event.data == YT.PlayerState.PAUSED || event.data == YT.PlayerState.BUFFERING) {
+        setPlaybackUI(false);
+      } else if (event.data == YT.PlayerState.ENDED) {
+        setPlaybackUI(false);
+        document.getElementById('cassette-status').innerText = "[ FINISHED ]";
+      }
+    }
 
     /* --- Ambient Background Drifting System --- */
     const ambientCanvas = document.getElementById('ambient-canvas');
@@ -635,7 +634,7 @@
         const r = this.size;
         sctx.moveTo(this.x, this.y - r);
         sctx.lineTo(this.x + r * 0.2, this.y - r * 0.2);
-        sctx.lineTo(this.x + r, this.y);
+        sctx.lineTo(this.x + r);
         sctx.lineTo(this.x + r * 0.2, this.y + r * 0.2);
         sctx.lineTo(this.x, this.y + r);
         sctx.lineTo(this.x - r * 0.2, this.y + r * 0.2);
@@ -719,30 +718,40 @@
 
     document.getElementById('tune-btn').addEventListener('click', () => {
       gsap.to('#dial-needle', { left: '53%', duration: 1.2, ease: 'fluidOut' });
-      loadAudioEngine.isTuned = true;
-      loadAudioEngine.play();
+      isTuned = true;
+      if (ytPlayer && typeof ytPlayer.seekTo === 'function') {
+        ytPlayer.seekTo(0, true); 
+        ytPlayer.playVideo();
+      }
     });
 
     document.getElementById('play-btn').addEventListener('click', () => {
-      if (!loadAudioEngine.isTuned) {
-        gsap.to('#dial-needle', { left: '53%', duration: 1.2, ease: 'fluidOut' });
-        loadAudioEngine.isTuned = true;
+      if (ytPlayer && typeof ytPlayer.playVideo === 'function') {
+        if (!isTuned) {
+          gsap.to('#dial-needle', { left: '53%', duration: 1.2, ease: 'fluidOut' });
+          ytPlayer.seekTo(0, true);
+          isTuned = true;
+        }
+        ytPlayer.playVideo();
       }
-      loadAudioEngine.play();
     });
 
     document.getElementById('pause-btn').addEventListener('click', () => {
-      loadAudioEngine.pause();
+      if (ytPlayer && typeof ytPlayer.pauseVideo === 'function') {
+        ytPlayer.pauseVideo();
+      }
     });
 
     document.getElementById('stop-btn').addEventListener('click', () => {
-      loadAudioEngine.stop();
-      setPlaybackUI(false);
-      const statusDisplay = document.getElementById('cassette-status');
-      statusDisplay.innerText = "[ STOPPED ]";
-      statusDisplay.className = "text-[8px] sm:text-[10px] truncate transition-colors duration-300 text-zinc-500";
-      loadAudioEngine.isTuned = false;
-      gsap.to('#dial-needle', { left: '10%', duration: 0.8, ease: 'fluidOut' });
+      if (ytPlayer && typeof ytPlayer.stopVideo === 'function') {
+        ytPlayer.stopVideo();
+        setPlaybackUI(false);
+        const statusDisplay = document.getElementById('cassette-status');
+        statusDisplay.innerText = "[ STOPPED ]";
+        statusDisplay.className = "text-[8px] sm:text-[10px] truncate transition-colors duration-300 text-zinc-500";
+        isTuned = false;
+        gsap.to('#dial-needle', { left: '10%', duration: 0.8, ease: 'fluidOut' });
+      }
     });
 
     /* --- Presentation Structural State Machine --- */
@@ -753,8 +762,13 @@
       if (isOpened) return;
       isOpened = true;
 
-      // Force background audio context engine initialization on initial interaction trigger vector
-      loadAudioEngine.play();
+      // Unlocks and fires stream data explicitly inside gesture event loop context rules
+      if (ytPlayer && typeof ytPlayer.playVideo === 'function') {
+        gsap.to('#dial-needle', { left: '53%', duration: 1.2, ease: 'fluidOut' });
+        ytPlayer.seekTo(0, true);
+        isTuned = true;
+        ytPlayer.playVideo();
+      }
 
       if (envelopeIdleTween) {
         envelopeIdleTween.kill();
@@ -798,7 +812,7 @@
         opacity: 0,
         y: -40,
         duration: 1.0,
-        ease: "fluidInOut",
+        gradientEase: "fluidInOut",
         display: "none"
       }, "-=0.6");
 
@@ -944,7 +958,6 @@
 
       const timeline = gsap.timeline();
 
-      // Premium universal English copywriting parameters
       const lyricStatements = [
         "To a very wonderful person... ❤️",
         "May this new chapter bring unhindered happiness, clarity, and peace.",
@@ -953,7 +966,7 @@
         "Remember, no matter what happens, you have unwavering support here. Keep smiling always!"
       ];
 
-      lyricStatements.forEach((text, index) => {
+       lyricStatements.forEach((text, index) => {
         const targetId = `#line-${index + 1}`;
         const durationValue = Math.max(1.2, text.length * 0.035);
         
